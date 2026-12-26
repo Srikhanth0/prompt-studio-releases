@@ -53,10 +53,15 @@ jobs:
         if: startsWith(inputs.ref, 'v')
         env: { REF: "${{ inputs.ref }}" }
         run: test "$REF" = "v$(node -p 'require("./package.json").version')"
-      - name: What only Windows does
+      - name: Every Python test on Windows # as the app runs there: UTF-8, and promptfoo beside it
         if: runner.os == 'Windows'
-        run: uv run --frozen pytest -q --tb=short tests/test_ide.py -k "windows_console or panels or environment_it_needs"
-        working-directory: studio-api
+        env: { PYTHONUTF8: "1" }
+        working-directory: .
+        run: | # names only, as above
+          code=0; (cd studio-api/promptfoo && npm ci --no-audit --no-fund --silent)
+          for d in stagelab studio-api; do (cd $d && uv run --frozen pytest -q --tb=no) >> "$RUNNER_TEMP/python.txt" 2>&1 || code=1; done
+          grep -aE '^(FAILED|ERROR) [^ ]+|^[0-9]+ (passed|failed)' "$RUNNER_TEMP/python.txt" | sed -E 's/^((FAILED|ERROR) [^ ]+).*/\1/'
+          exit $code
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm run dist
