@@ -2,7 +2,7 @@
 
 A desktop app for writing, trying and testing prompts: voice agents, chat assistants, answers from documents, data extraction, writing, agents with tools and judges. It reads Jinja, Mustache, Markdown, YAML, JSON, Python, TypeScript and JavaScript files as they are.
 
-Website: https://prompt-studio-six-ivory.vercel.app
+Website: https://getpromptstudio.vercel.app
 
 This repository holds the installers. The app looks here for new versions and updates itself.
 
@@ -18,14 +18,14 @@ The app is not signed with a paid Apple or Microsoft certificate, so your comput
 - Mac: open it once, then go to System Settings, Privacy & Security, and press Open Anyway.
 - Windows: press More info, then Run anyway.
 
-Or install it with one line, which brings no warning because only browsers mark a download. The scripts are short, read them first if you like: [install.sh](https://prompt-studio-six-ivory.vercel.app/install.sh), [install.ps1](https://prompt-studio-six-ivory.vercel.app/install.ps1). They check the SHA-512 of the download.
+Or install it with one line, which brings no warning because only browsers mark a download. The scripts are short, read them first if you like: [install.sh](https://getpromptstudio.vercel.app/install.sh), [install.ps1](https://getpromptstudio.vercel.app/install.ps1). They check the SHA-512 of the download.
 
 ```bash
-curl -fsSL https://prompt-studio-six-ivory.vercel.app/install.sh | sh
+curl -fsSL https://getpromptstudio.vercel.app/install.sh | sh
 ```
 
 ```powershell
-irm https://prompt-studio-six-ivory.vercel.app/install.ps1 | iex
+irm https://getpromptstudio.vercel.app/install.ps1 | iex
 ```
 
 Every release lists the SHA-512 of its files in `latest-mac.yml` and `latest.yml`.

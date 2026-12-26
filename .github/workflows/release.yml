@@ -15,22 +15,20 @@ env:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ env.SOURCE }}", ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SOURCE_KEY }}", persist-credentials: false }
+        with: { repository: "${{ env.SOURCE }}", ref: "${{ inputs.ref }}", fetch-depth: 0, ssh-key: "${{ secrets.SOURCE_KEY }}", persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: { enable-cache: false }
-      - run: npm ci --no-audit --no-fund
-        working-directory: studio-api/promptfoo
-      - run: uv run --frozen pytest -q --tb=line
-        working-directory: stagelab
-      - run: uv run --frozen pytest -q --tb=line
-        working-directory: studio-api
-      - run: npm ci --no-audit --no-fund && npm run lint && npm test && npx next typegen && npx tsc --noEmit
-        working-directory: studio-web
+      - run: scripts/tools.sh
+      - name: Everything in scripts/check.sh of the source
+        run: | # this log is public and the source is not, so it names the steps and the failing tests and shows nothing else
+          code=0; TB=no scripts/check.sh > "$RUNNER_TEMP/check.txt" 2>&1 || code=$?
+          grep -aE '^== |^(FAILED|ERROR) [^ ]+|^[0-9]+ (passed|failed)' "$RUNNER_TEMP/check.txt" | sed -E 's/^((FAILED|ERROR) [^ ]+).*/\1/'
+          exit $code
 
   build:
     needs: test
@@ -55,9 +53,9 @@ jobs:
         if: startsWith(inputs.ref, 'v')
         env: { REF: "${{ inputs.ref }}" }
         run: test "$REF" = "v$(node -p 'require("./package.json").version')"
-      - name: The Windows console
+      - name: What only Windows does
         if: runner.os == 'Windows'
-        run: uv run --frozen pytest -q --tb=short tests/test_ide.py -k "windows_console or panels"
+        run: uv run --frozen pytest -q --tb=short tests/test_ide.py -k "windows_console or panels or environment_it_needs"
         working-directory: studio-api
       - run: npm ci --no-audit --no-fund
       - run: npm run build
