@@ -1,0 +1,115 @@
+# Tests, builds and tries both apps from a tag of the (private) source repository, and publishes them here.
+# npm run release in studio-desktop starts it. It runs in this repository because public repositories build for free.
+# It starts by hand only: never add a pull_request trigger, the secrets below must not meet somebody else's code.
+# Secrets: SOURCE_KEY (a deploy key that can only read the source), SIGN_P12_BASE64 and SIGN_PASSWORD.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "A tag like v1.2.3 is published. Any other branch or commit is only tested and built.", required: true, type: string }
+permissions: {}
+concurrency: { group: release, cancel-in-progress: false }
+env:
+  SOURCE: Srikhanth0/prompt-studio
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ env.SOURCE }}", ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SOURCE_KEY }}", persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { enable-cache: false }
+      - run: npm ci --no-audit --no-fund
+        working-directory: studio-api/promptfoo
+      - run: uv run --frozen pytest -q --tb=line
+        working-directory: stagelab
+      - run: uv run --frozen pytest -q --tb=line
+        working-directory: studio-api
+      - run: npm ci --no-audit --no-fund && npm run lint && npm test && npx next typegen && npx tsc --noEmit
+        working-directory: studio-web
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac, os: macos-15 } # Apple silicon
+          - { name: windows, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run: { shell: bash, working-directory: studio-desktop }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ env.SOURCE }}", ref: "${{ inputs.ref }}", ssh-key: "${{ secrets.SOURCE_KEY }}", persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { enable-cache: false }
+      - name: The tag and the app have the same version
+        if: startsWith(inputs.ref, 'v')
+        env: { REF: "${{ inputs.ref }}" }
+        run: test "$REF" = "v$(node -p 'require("./package.json").version')"
+      - name: The Windows console
+        if: runner.os == 'Windows'
+        run: uv run --frozen pytest -q --tb=short tests/test_ide.py -k "windows_console or panels"
+        working-directory: studio-api
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run dist
+        env:
+          SIGN_P12_BASE64: ${{ secrets.SIGN_P12_BASE64 }}
+          SIGN_PASSWORD: ${{ secrets.SIGN_PASSWORD }}
+      - name: Open the built app and use every part of it
+        run: npm run smoke
+        env: { STUDIO_SMOKE_EDITOR: "1" }
+      - name: Install it with the one-line script
+        run: |
+          python -m http.server 8977 --bind 127.0.0.1 --directory dist > /dev/null 2>&1 &
+          for i in $(seq 20); do curl -fs -o /dev/null "http://127.0.0.1:8977/latest$([ "$RUNNER_OS" = macOS ] && echo -mac).yml" && break; sleep 1; done
+          export PROMPT_STUDIO_FROM=http://127.0.0.1:8977 PROMPT_STUDIO_QUIET=1
+          if [ "$RUNNER_OS" = macOS ]; then
+            sh < ../studio-site/public/install.sh
+            codesign --verify --deep --strict "/Applications/Prompt Studio.app"
+          else
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw ../studio-site/public/install.ps1 | Invoke-Expression"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "picture-${{ matrix.name }}", path: studio-desktop/dist/smoke, if-no-files-found: ignore, retention-days: 5 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 5
+          path: |
+            studio-desktop/dist/Prompt-Studio-*
+            studio-desktop/dist/latest*.yml
+
+  publish:
+    needs: build
+    if: startsWith(inputs.ref, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { contents: write } # the releases of this repository
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ env.SOURCE }}", ref: "refs/tags/${{ inputs.ref }}", fetch-depth: 0, fetch-tags: true, ssh-key: "${{ secrets.SOURCE_KEY }}", path: source } # the key is needed once more below; this machine is gone afterwards
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: app-*, path: out, merge-multiple: true }
+      - name: Publish once every file is there
+        run: |
+          git -C source fetch --force origin "refs/tags/$TAG:refs/tags/$TAG" # the checkout drops the text of the tag
+          git -C source tag -l --format='%(contents)' "$TAG" > notes.md
+          for f in Prompt-Studio-mac-arm64.dmg Prompt-Studio-mac-arm64.zip latest-mac.yml Prompt-Studio-windows-x64.exe latest.yml; do test -s "out/$f"; done
+          gh release create "$TAG" out/* --draft --title "Prompt Studio ${TAG#v}" --notes-file notes.md
+          gh release edit "$TAG" --draft=false --latest
